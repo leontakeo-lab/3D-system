@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#10151d">
+<title>Object-based Illustration 3D Builder</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#19222e;--line:#344252;--text:#edf3fa;--muted:#a8b5c3;--blue:#1976b9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{padding:calc(12px + env(safe-area-inset-top)) 14px 12px;background:#141c26;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}header p{font-size:11px;color:var(--muted);margin:3px 0 0}
+main{display:grid;grid-template-columns:minmax(300px,390px) 1fr;min-height:calc(100vh - 65px)}
+aside{padding:12px;overflow:auto;border-right:1px solid var(--line)}.viewer{min-width:0;display:flex;flex-direction:column}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px;margin-bottom:10px}
+h2{font-size:13px;margin:0 0 9px;color:#dce7f1}
+label{display:block;color:var(--muted);font-size:12px;margin:8px 0 4px}
+input,select,button{font:inherit;color:var(--text);background:#202c39;border:1px solid var(--line);border-radius:7px;padding:9px;width:100%}
+input[type=file]{font-size:12px}input[type=range]{padding:0;accent-color:#65b8ff}
+button{cursor:pointer;font-weight:650;min-height:38px}button.primary{background:var(--blue);border-color:#3996d5}button:disabled{opacity:.4}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:7px}.small{font-size:11px;color:var(--muted);margin:6px 0}
+#sourceWrap{position:relative;width:100%;background:#080d13;border:1px solid var(--line);border-radius:7px;overflow:hidden;touch-action:none}
+#sourceCanvas{display:block;width:100%;height:auto;touch-action:none}
+#viewport{position:relative;flex:1;min-height:420px;background:radial-gradient(ellipse at center,#263545,#0c1118 75%);touch-action:none}
+#viewport canvas{display:block;width:100%;height:100%}
+.overlay{position:absolute;top:9px;left:9px;padding:7px 9px;border-radius:7px;background:#101820d9;border:1px solid var(--line);font-size:11px;color:#d3deea;pointer-events:none}
+#status{font-size:12px;white-space:pre-wrap;background:#101820;padding:9px;border-radius:7px;color:#cbd8e4;min-height:50px}
+.objectlist{display:flex;flex-direction:column;gap:5px}.objrow{display:flex;gap:7px;align-items:center;background:#111a24;padding:7px;border-radius:6px;font-size:12px}.objrow span{flex:1}
+.objrow button{width:auto;min-height:30px;padding:3px 8px}
+#viewportTools{display:flex;gap:7px;padding:8px;background:#141c26;border-top:1px solid var(--line)}#viewportTools button{width:auto;flex:1}
+.notice{border-left:3px solid #d39a42;background:#2a2419;color:#e7d6b7;padding:8px;font-size:11px;border-radius:4px}
+@media(max-width:800px){main{display:flex;flex-direction:column}#viewport{order:-1;min-height:38vh;height:38vh;flex:none}aside{border-right:0}.viewer{display:contents}#viewportTools{order:-1}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header><h1>Object-based Illustration 3D Builder</h1><p>物体単位の3D空間再構築プロトタイプ v0.2</p></header>
+<main>
+<aside>
+<div class="card">
+<h2>1. 入力</h2>
+<label>元イラスト</label><input id="imageFile" type="file" accept="image/*">
+<label>深度画像（任意・白が近い想定）</label><input id="depthFile" type="file" accept="image/*">
+<p class="small">まず元画像を読み込み、画像上で物体ごとに矩形領域を指定します。深度画像は物体の前後配置の補助に使います。</p>
+</div>
+<div class="card">
+<h2>2. 物体領域を指定</h2>
+<div id="sourceWrap"><canvas id="sourceCanvas" width="640" height="420"></canvas></div>
+<p class="small">画像上をドラッグして、建物・樹木など1つの物体を囲んでください。矩形内の画像部分をテクスチャとして利用します。</p>
+<label>物体の種類</label>
+<select id="kind">
+<option value="building">建物・箱型構造物</option><option value="tree">樹木・植栽</option><option value="pole">電柱・標識・柱</option><option value="ground">地面・道路</option><option value="custom">その他の物体（立体ブロック）</option>
+</select>
+<label>奥行き（物体の厚み） <span id="thickVal">0.35</span></label><input id="thickness" type="range" min="0.05" max="1.5" value=".35" step=".05">
+<label>高さ倍率 <span id="heightVal">1.00</span></label><input id="height" type="range" min=".3" max="2.5" value="1" step=".05">
+<div class="row"><button id="addBtn" class="primary" disabled>選択領域を3D物体として追加</button><button id="clearSel">選択解除</button></div>
+</div>
+<div class="card">
+<h2>3. シーン内の物体</h2><div id="objects" class="objectlist"><p class="small">まだ物体がありません。</p></div>
+<div class="row" style="margin-top:8px"><button id="rebuildBtn">3Dを再構築</button><button id="clearBtn">全物体を削除</button></div>
+</div>
+<div class="card">
+<h2>4. 書き出し</h2><button id="exportBtn" class="primary" disabled>GLB形式で保存</button>
+</div>
+<div class="card">
+<h2>処理状況</h2><div id="status">元イラストを読み込んでください。</div>
+</div>
+<div class="card">
+<h2>重要な制約</h2>
+<div class="notice">これは物体ごとに形状を作る方式で、画像全体を波打たせるレリーフ方式ではありません。ただしv0.2は物体領域を人が指定する半自動方式です。単一画像だけでは物体の裏側・隠れた形状・正確な寸法は分からないため、厚みや形状は推定値です。自動AIセグメンテーションはまだ組み込んでいません。</div>
+</div>
+</aside>
+<div class="viewer">
+<div id="viewport"><div class="overlay">ドラッグ：視点回転 / 2本指・ホイール：ズーム / 右ドラッグ：平行移動</div></div>
+<div id="viewportTools"><button id="resetView">視点リセット</button><button id="toggleGrid">グリッド表示切替</button></div>
+</div>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+const $=id=>document.getElementById(id), cv=$('sourceCanvas'),ctx=cv.getContext('2d');
+let source=null,depth=null,sourceURL=null,depthURL=null,selection=null,dragStart=null,objects=[],scene,camera,renderer,controls,grid,world;
+const status=t=>$('status').textContent=t;
+function init3d(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x101820);
+ camera=new THREE.PerspectiveCamera(45,1,.01,200);camera.position.set(0,4,8);
+ renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true,powerPreference:'low-power'});
+ renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));$('viewport').appendChild(renderer.domElement);
+ controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,1,0);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x596575,2));
+ const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(-4,8,5);scene.add(light);
+ grid=new THREE.GridHelper(12,24,0x647386,0x344252);scene.add(grid);
+ world=new THREE.Group();scene.add(world);resize();window.addEventListener('resize',resize);animate();
+}
+function resize(){if(!renderer)return;let el=$('viewport'),w=Math.max(1,el.clientWidth),h=Math.max(1,el.clientHeight);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false)}
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}
+function load(file,type){if(!file)return;let url=URL.createObjectURL(file),img=new Image();img.onload=()=>{if(type==='source'){source=img;if(sourceURL)URL.revokeObjectURL(sourceURL);sourceURL=url;drawSource();$('addBtn').disabled=false;status(`元画像を読み込みました：${img.naturalWidth}×${img.naturalHeight}`)}else{depth=img;if(depthURL)URL.revokeObjectURL(depthURL);depthURL=url;status('深度画像を読み込みました。物体の前後位置推定に利用します。')}};img.onerror=()=>status('画像を読み込めませんでした。');img.src=url}
+$('imageFile').onchange=e=>load(e.target.files[0],'source');$('depthFile').onchange=e=>load(e.target.files[0],'depth');
+function drawSource(){
+ const maxW=640,maxH=480,s=Math.min(maxW/source.naturalWidth,maxH/source.naturalHeight,1);
+ cv.width=Math.max(1,Math.round(source.naturalWidth*s));cv.height=Math.max(1,Math.round(source.naturalHeight*s));
+ ctx.drawImage(source,0,0,cv.width,cv.height);drawSelection();
+}
+function drawSelection(){if(!source)return;ctx.drawImage(source,0,0,cv.width,cv.height);if(selection){ctx.strokeStyle='#4bc4ff';ctx.lineWidth=2;ctx.setLineDash([7,4]);ctx.strokeRect(selection.x,selection.y,selection.w,selection.h);ctx.fillStyle='#4bc4ff22';ctx.fillRect(selection.x,selection.y,selection.w,selection.h);ctx.setLineDash([])}}
+function point(e){const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height}}
+cv.addEventListener('pointerdown',e=>{if(!source)return;cv.setPointerCapture(e.pointerId);dragStart=point(e);selection={x:dragStart.x,y:dragStart.y,w:0,h:0};drawSelection()});
+cv.addEventListener('pointermove',e=>{if(!dragStart)return;let q=point(e);selection={x:Math.min(dragStart.x,q.x),y:Math.min(dragStart.y,q.y),w:Math.abs(q.x-dragStart.x),h:Math.abs(q.y-dragStart.y)};drawSelection()});
+cv.addEventListener('pointerup',()=>{dragStart=null;if(selection&&selection.w>5&&selection.h>5)status(`領域を選択しました：${Math.round(selection.w)}×${Math.round(selection.h)} px。物体の種類と厚みを設定して追加してください。`);else{selection=null;drawSelection()}});
+$('clearSel').onclick=()=>{selection=null;drawSelection()};
+$('thickness').oninput=e=>$('thickVal').textContent=Number(e.target.value).toFixed(2);
+$('height').oninput=e=>$('heightVal').textContent=Number(e.target.value).toFixed(2);
+function cropTexture(rect){
+ const sx=rect.x/cv.width*source.naturalWidth,sy=rect.y/cv.height*source.naturalHeight;
+ const sw=rect.w/cv.width*source.naturalWidth,sh=rect.h/cv.height*source.naturalHeight;
+ const c=document.createElement('canvas');c.width=Math.max(2,Math.min(1024,Math.round(sw)));c.height=Math.max(2,Math.min(1024,Math.round(sh)));
+ const cctx=c.getContext('2d');cctx.drawImage(source,sx,sy,sw,sh,0,0,c.width,c.height);
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;return t;
+}
+function sampleDepth(rect){
+ if(!depth)return .5;
+ const c=document.createElement('canvas');c.width=1;c.height=1;const x=c.getContext('2d',{willReadFrequently:true});
+ const sx=(rect.x+rect.w/2)/cv.width*depth.naturalWidth,sy=(rect.y+rect.h/2)/cv.height*depth.naturalHeight;
+ x.drawImage(depth,sx,sy,1,1,0,0,1,1);const d=x.getImageData(0,0,1,1).data;return (d[0]*.2126+d[1]*.7152+d[2]*.0722)/255;
+}
+function addObject(){
+ if(!selection||selection.w<6||selection.h<6)return;
+ const kind=$('kind').value,rect={...selection},depthV=sampleDepth(rect);
+ objects.push({id:Date.now()+Math.random(),kind,rect,thickness:Number($('thickness').value),height:Number($('height').value),depth:depthV});
+ selection=null;drawSelection();renderObjectList();buildScene();status(`${objects.length}個の物体をシーンに配置しました。`);
+}
+$('addBtn').onclick=addObject;
+function makeBoxObject(o,w,h,d,tex){
+ const group=new THREE.Group(),front=new THREE.MeshStandardMaterial({map:tex,roughness:1}),side=new THREE.MeshStandardMaterial({color:0x777f88,roughness:1});
+ // Box geometry material order: +x,-x,+y,-y,+z,-z. Front textured on +z.
+ const mats=[side,side,side,side,front,side];const box=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mats);group.add(box);return group;
+}
+function buildOne(o){
+ const aspect=o.rect.w/o.rect.h,baseH=Math.max(.12,o.rect.h/cv.height*5*o.height),baseW=Math.max(.12,o.rect.w/cv.width*8),d=o.thickness*2.2;
+ const tex=cropTexture(o.rect);let g;
+ if(o.kind==='building'||o.kind==='custom'){
+   g=makeBoxObject(o,baseW,baseH,d,tex);
+ }else if(o.kind==='pole'){
+   g=new THREE.Group();const pole=new THREE.Mesh(new THREE.CylinderGeometry(Math.max(.025,baseW*.045),Math.max(.035,baseW*.06),baseH,8),new THREE.MeshStandardMaterial({map:tex,roughness:1}));pole.position.y=baseH/2;g.add(pole);
+ }else if(o.kind==='tree'){
+   g=new THREE.Group();const trunkH=baseH*.48,rad=Math.max(.035,baseW*.07);
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(rad*.75,rad,trunkH,7),new THREE.MeshStandardMaterial({color:0x76543b}));
+   trunk.position.y=trunkH/2;g.add(trunk);
+   const crown=new THREE.Mesh(new THREE.IcosahedronGeometry(Math.max(.12,Math.min(baseW,baseH)*.34),1),new THREE.MeshStandardMaterial({map:tex,color:0xffffff,roughness:1}));
+   crown.position.y=trunkH+baseH*.23;crown.scale.set(1,1.15,.85);g.add(crown);
+ }else if(o.kind==='ground'){
+   g=new THREE.Group();const ground=new THREE.Mesh(new THREE.BoxGeometry(baseW*.95,.08,Math.max(1.2,d*2)),new THREE.MeshStandardMaterial({map:tex,roughness:1}));ground.position.y=-.04;g.add(ground);
+ }
+ // Map image-space center to scene x/z; depth establishes rough front-back position.
+ const nx=(o.rect.x+o.rect.w/2)/cv.width,ny=(o.rect.y+o.rect.h/2)/cv.height;
+ g.position.x=(nx-.5)*8;g.position.z=(ny-.5)*5+(0.5-o.depth)*2.5;
+ if(o.kind==='building'||o.kind==='custom')g.position.y=baseH/2;
+ if(o.kind==='ground')g.position.y=-.55;
+ return g;
+}
+function buildScene(){
+ while(world.children.length){const c=world.children.pop();world.remove(c);c.traverse?.(n=>{if(n.geometry)n.geometry.dispose();if(n.material){for(const m of (Array.isArray(n.material)?n.material:[n.material])){m.map?.dispose();m.dispose()}}})}
+ for(const o of objects){o.group=buildOne(o);world.add(o.group)}
+ $('exportBtn').disabled=!objects.length;
+}
+const names={building:'建物',tree:'樹木',pole:'柱・電柱',ground:'地面',custom:'その他'};
+function renderObjectList(){
+ const root=$('objects');root.innerHTML='';
+ if(!objects.length){root.innerHTML='<p class="small">まだ物体がありません。</p>';return}
+ objects.forEach((o,i)=>{const row=document.createElement('div');row.className='objrow';const span=document.createElement('span');span.textContent=`${i+1}. ${names[o.kind]} (${Math.round(o.rect.w)}×${Math.round(o.rect.h)})`;const del=document.createElement('button');del.textContent='削除';del.onclick=()=>{objects.splice(i,1);renderObjectList();buildScene()};row.append(span,del);root.append(row)});
+}
+$('rebuildBtn').onclick=()=>{buildScene();status('シーンを再構築しました。')};
+$('clearBtn').onclick=()=>{objects=[];renderObjectList();buildScene();status('すべての物体を削除しました。')};
+$('resetView').onclick=()=>{camera.position.set(0,4,8);controls.target.set(0,1,0);controls.update()};
+$('toggleGrid').onclick=()=>grid.visible=!grid.visible;
+$('exportBtn').onclick=async()=>{try{status('GLBを書き出しています…');const ex=new GLTFExporter();const data=await ex.parseAsync(world,{binary:true});const blob=new Blob([data],{type:'model/gltf-binary'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='object_based_illustration_scene.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);status('GLB書き出しを開始しました。Safariのダウンロードを確認してください。')}catch(e){status('GLB出力エラー：'+e.message)}};
+init3d();
+</script>
+</body></html>
